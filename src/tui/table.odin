@@ -127,7 +127,41 @@ table_destroy :: proc(t: ^Table) {
 
 table_clear :: proc(t: ^Table) {
 	clear(&t.rows)
+	t.selected = 0
 	t._scroll = 0
+}
+
+// Returns the content width of every column for the given total width (0 = t.width)
+table_column_widths :: proc(t: ^Table, total_width: int) -> (col_widths: [MAX_TABLE_COLS]int) {
+	n_cols := min(len(t.columns), MAX_TABLE_COLS)
+	if n_cols == 0 do return
+
+	has_borders := .SHOW_BORDERS in t.flags
+	total_width := t.width > 0 ? t.width : total_width
+
+	outer_width := has_borders ? 4 : 0 // "v " + " v"
+	gap_width := has_borders ? 3 : 1 // " v " or " "
+	total_gaps := n_cols > 1 ? (n_cols - 1) * gap_width : 0
+	available := total_width - total_gaps - outer_width
+
+	fixed_total := 0
+	flex_count := 0
+	for ci in 0 ..< n_cols {
+		if t.columns[ci].width > 0 {
+			col_widths[ci] = t.columns[ci].width
+			fixed_total += t.columns[ci].width
+		} else {
+			flex_count += 1
+		}
+	}
+
+	flex_width := flex_count > 0 ? max((available - fixed_total) / flex_count, 1) : 0
+	for ci in 0 ..< n_cols {
+		if t.columns[ci].width == 0 {
+			col_widths[ci] = flex_width
+		}
+	}
+	return
 }
 
 table_add_row :: proc(t: ^Table, style: Style, cells: ..string) {
@@ -165,32 +199,9 @@ table_draw :: proc(ctx: ^Context, t: ^Table) {
 
 	has_borders := .SHOW_BORDERS in t.flags
 	bs := t.border_set
-	total_width := t.width > 0 ? t.width : ctx.size.x
 
 	// Calculate column widths
-	col_widths: [MAX_TABLE_COLS]int
-	outer_width := has_borders ? 4 : 0 // "v " + " v"
-	gap_width := has_borders ? 3 : 1 // " v " or " "
-	total_gaps := n_cols > 1 ? (n_cols - 1) * gap_width : 0
-	available := total_width - total_gaps - outer_width
-
-	fixed_total := 0
-	flex_count := 0
-	for ci in 0 ..< n_cols {
-		if t.columns[ci].width > 0 {
-			col_widths[ci] = t.columns[ci].width
-			fixed_total += t.columns[ci].width
-		} else {
-			flex_count += 1
-		}
-	}
-
-	flex_width := flex_count > 0 ? max((available - fixed_total) / flex_count, 1) : 0
-	for ci in 0 ..< n_cols {
-		if t.columns[ci].width == 0 {
-			col_widths[ci] = flex_width
-		}
-	}
+	col_widths := table_column_widths(t, ctx.size.x)
 
 	// Visible row range (scrolling when height is set)
 	// height includes borders and headers, subtract overhead to get data rows
@@ -338,21 +349,20 @@ write_hline :: proc(
 
 @(private = "file")
 write_cell :: proc(sb: ^strings.Builder, text: string, width: int, align: Align) {
-	rune_cnt := 0
+	// Fit the text in `width` terminal columns (wide runes take 2)
+	display_len := 0
 	trunc_byte := len(text)
-	truncated := false
 
-	for _, i in text {
-		if rune_cnt == width {
+	for r, i in text {
+		w := rune_width(r)
+		if display_len + w > width {
 			trunc_byte = i
-			truncated = true
 			break
 		}
-		rune_cnt += 1
+		display_len += w
 	}
 
 	display := text[:trunc_byte]
-	display_len := truncated ? width : rune_cnt
 
 	if display_len >= width {
 		strings.write_string(sb, display)

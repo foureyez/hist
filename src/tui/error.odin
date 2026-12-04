@@ -6,6 +6,7 @@ Error :: union {
 
 TTYError :: enum {
 	TermSizeFailed,
+	RawModeFailed,
 	InvalidInput,
 }
 

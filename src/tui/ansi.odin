@@ -78,8 +78,12 @@ reset_cursor :: proc(f: ^os.File, line_count: int) {
 }
 
 
+reset_style :: proc(f: ^os.File) {os.write_string(f, "\x1b[0m")}
+
 enable_alt_buffer :: proc(f: ^os.File) {os.write_string(f, "\x1b[?1049h")}
 disable_alt_buffer :: proc(f: ^os.File) {os.write_string(f, "\x1b[?1049l")}
+
+CURSOR_POS_TIMEOUT_MS :: 200
 
 get_cursor_pos :: proc(fd: ^os.File) -> (x, y: int) {
 	// 1. Request cursor position: ESC [ 6 n
@@ -87,19 +91,19 @@ get_cursor_pos :: proc(fd: ^os.File) -> (x, y: int) {
 
 	// 2. Read the response: ESC [ rows ; cols R
 	// We read byte by byte to ensure we stop exactly at 'R'
+	// Use a timeout so terminals that never answer don't hang the app
 	buf: [32]byte
 	idx := 0
 
 	for idx < len(buf) {
-		b: [1]byte
-		n, err := os.read(fd, b[:])
-		if n == 0 || err != 0 {return 0, 0}
+		b: byte
+		if !read_byte_with_timeout(fd, CURSOR_POS_TIMEOUT_MS, &b) {return 0, 0}
 
 		// Store byte
-		buf[idx] = b[0]
+		buf[idx] = b
 
 		// If we hit 'R', we are done
-		if b[0] == 'R' {
+		if b == 'R' {
 			break
 		}
 		idx += 1
@@ -109,7 +113,7 @@ get_cursor_pos :: proc(fd: ^os.File) -> (x, y: int) {
 	// Example buffer: \x1b [ 2 4 ; 8 0 R
 
 	// Check for valid prefix (ESC [)
-	if buf[0] != 0x1b || buf[1] != '[' {
+	if idx < 2 || buf[0] != 0x1b || buf[1] != '[' {
 		return 0, 0
 	}
 

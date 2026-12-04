@@ -2,7 +2,6 @@ package main
 
 import "cli"
 import "core:fmt"
-import "core:log"
 import "core:strconv"
 import "db"
 
@@ -15,25 +14,36 @@ add_start_cmd :: proc(args: []string) -> ^cli.Error {
 	cmd := args[0]
 	id, err := db.add_cmd(dbh, cmd)
 	if err != nil {
-		log.error(err)
+		// Print nothing on stdout so the shell hook doesn't get a bogus id
+		return cli.error("unable to add the command to history")
 	}
 	fmt.println(id)
 	return nil
 }
 
 add_end_cmd :: proc(args: []string) -> ^cli.Error {
-	if len(args) < 3 {
-		return cli.error("'id', 'exit_code', 'duration' required")
+	if len(args) < 2 {
+		return cli.error("'id', 'exit_code', ['duration'] required")
 	}
 
-	id_str := args[0]
-	exit_code_str := args[1]
-	duration_str := args[2]
+	id, id_ok := strconv.parse_i64_of_base(args[0], 10)
+	exit_code, exit_ok := strconv.parse_int(args[1], 10)
+	if !id_ok || !exit_ok {
+		return cli.error("'id' and 'exit_code' must be integers")
+	}
 
-	offset, _ := strconv.parse_u64_of_base(id_str, 10)
-	duration_ms, _ := strconv.parse_u64(duration_str, 10)
-	exit_code, _ := strconv.parse_int(exit_code_str, 10)
-	db.update_cmd(dbh, offset, u32(duration_ms), u8(exit_code))
+	// Duration is optional since the shell can't always measure it
+	duration_ms: u64
+	if len(args) >= 3 && args[2] != "" {
+		ok: bool
+		duration_ms, ok = strconv.parse_u64(args[2], 10)
+		if !ok {
+			return cli.error("'duration' must be a non-negative integer")
+		}
+	}
+
+	if db.update_cmd(dbh, id, u32(min(duration_ms, u64(max(u32)))), u8(clamp(exit_code, 0, 255))) != nil {
+		return cli.error("unable to update the command in history")
+	}
 	return nil
 }
-

@@ -4,6 +4,7 @@ import "base:runtime"
 import "core:fmt"
 import "core:log"
 import "core:os"
+import "core:slice"
 
 Flag_Type :: enum {
 	Bool,
@@ -117,13 +118,21 @@ cli_add_flag :: proc(
 }
 
 
-cli_print_help :: proc(cli: ^Cli) {
-	fmt.printf("Usage: %s <command> [flags]\n\n", cli.app_name)
-	fmt.println("Available commands:")
-	for name, cmd in cli.commands {
-		fmt.printf("  %-15s %s\n", name, cmd.description)
+cli_print_help :: proc(cli: ^Cli, out: ^os.File = os.stdout) {
+	fmt.fprintf(out, "Usage: %s <command> [flags]\n\n", cli.app_name)
+	fmt.fprintln(out, "Available commands:")
+
+	names := make([]string, len(cli.commands), context.temp_allocator)
+	i := 0
+	for name in cli.commands {
+		names[i] = name
+		i += 1
 	}
-	fmt.println("\nRun '<command> --help' for more information on a specific command.")
+	slice.sort(names)
+	for name in names {
+		fmt.fprintf(out, "  %-15s %s\n", name, cli.commands[name].description)
+	}
+	fmt.fprintln(out, "\nRun '<command> --help' for more information on a specific command.")
 }
 
 cli_print_command_help :: proc(cli: ^Cli, cmd: Command) {
@@ -134,42 +143,45 @@ cli_print_command_help :: proc(cli: ^Cli, cmd: Command) {
 		for _, flag in cmd.flags {
 			short_str := ""
 			if flag.short_name != "" {
-				short_str = fmt.tprintf("-%c, ", flag.short_name)
+				short_str = fmt.tprintf("-%s, ", flag.short_name)
 			}
 			fmt.printf("  %s--%-15s %s\n", short_str, flag.name, flag.description)
 		}
 	}
 }
 
-cli_run :: proc(cli: ^Cli) -> (err: os.Error) {
+// Runs the command selected by os.args and returns the process exit code
+cli_run :: proc(cli: ^Cli) -> (exit_code: int) {
 	args := os.args
+	if len(args) > 0 {
+		cli.app_name = args[0]
+	}
 
 	if len(args) < 2 {
 		cli_print_help(cli)
-		return nil
+		return 0
 	}
 
-	cli.app_name = args[0]
 	command_name := args[1]
 
-	if command_name == "help" {
+	if command_name == "help" || command_name == "--help" || command_name == "-h" {
 		cli_print_help(cli)
-		return .Permission_Denied
+		return 0
 	}
 
 	command, ok := &cli.commands[command_name]
 	if !ok {
 		fmt.eprintf("Error: Unknown command '%s'\n\n", command_name)
-		cli_print_help(cli)
-		return .Permission_Denied
+		cli_print_help(cli, os.stderr)
+		return 1
 	}
 
 	final_command := command^
 	arg_index := 2
 	for arg_index < len(args) {
 		curr_arg := args[arg_index]
-		subcommand, ok := &final_command.subcommands[curr_arg]
-		if !ok {
+		subcommand, sub_ok := &final_command.subcommands[curr_arg]
+		if !sub_ok {
 			break
 		}
 		final_command = subcommand^
@@ -181,15 +193,16 @@ cli_run :: proc(cli: ^Cli) -> (err: os.Error) {
 		case Action_Void:
 			execute(args[arg_index:])
 		case Action_Err:
+			// Errors go to stderr: stdout of some commands is captured by the shell (e.g. `add start`)
 			if err := execute(args[arg_index:]); err != nil {
-				fmt.printfln("Error: %s", err.message)
-				cli_print_help(cli)
+				fmt.eprintfln("Error: %s", err.message)
+				cli_print_help(cli, os.stderr)
 				free(err)
-				return .Permission_Denied
+				return 1
 			}
 		}
 	}
-	return nil
+	return 0
 }
 
 error :: proc(msg: string) -> ^Error {

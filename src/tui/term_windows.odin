@@ -1,17 +1,23 @@
 #+build windows
-package otui
+package tui
 
+import "core:os"
 import "core:sys/windows"
 
-enable_raw_mode :: proc() {
+TermSize :: struct {
+	rows: int,
+	cols: int,
+}
+
+enable_raw_mode :: proc(file: ^os.File) -> bool {
 	panic("not implemented")
 }
 
-disable_raw_mode :: proc() {
+disable_raw_mode :: proc(file: ^os.File) {
 	panic("not implemented")
 }
 
-get_term_size :: proc() -> (TermSize, bool) {
+get_term_size :: proc(fd: i32) -> (TermSize, bool) {
 	handle := windows.GetStdHandle(windows.STD_OUTPUT_HANDLE)
 	if handle == windows.INVALID_HANDLE_VALUE {
 		return TermSize{0, 0}, false
@@ -31,7 +37,8 @@ get_term_size :: proc() -> (TermSize, bool) {
 	return TermSize{rows, cols}, true
 }
 
-has_input :: proc() -> bool {
+// TODO: honour timeout_msec
+has_input :: proc(file: ^os.File, timeout_msec: int) -> bool {
 	handle := windows.GetStdHandle(windows.STD_INPUT_HANDLE)
 	count: windows.DWORD
 

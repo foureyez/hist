@@ -1,4 +1,4 @@
-.PHONY: build
+.PHONY: release-all release debug build build-deps test run
 
 ODIN_BUILD_FLAGS := -debug
 DEPS_BUILD_MODE := debug
@@ -12,7 +12,7 @@ release:
 	@echo "Building in RELEASE mode..."
 	$(MAKE) build ODIN_BUILD_FLAGS="-o:speed -no-bounds-check -disable-assert" 
 
-debug: build
+debug:
 	@echo "Building in DEBUG mode..."
 	$(MAKE) build 
 
@@ -25,6 +25,7 @@ build-deps:
 
 test:
 	odin test ./src/db 
+	odin test ./src/tui
 
 run:
 	odin run ./src -out:hist -o:speed -sanitize:address 

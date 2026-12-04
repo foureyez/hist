@@ -5,17 +5,14 @@ import "base:intrinsics"
 @(private = "file")
 Fuzzy_Search_Proc :: proc(text: string, query: string, mask: [256]u64) -> bool
 
+// The bitap state is a u64, so queries longer than this cannot be matched
+MAX_QUERY_LEN :: 64
+
 fuzzy_search: Fuzzy_Search_Proc
 
 @(init)
 init_fuzzy_search :: proc "contextless" () {
-	when ODIN_ARCH == .amd64 {
-		if .avx2 in info.cpu_features() {
-			fuzzy_search = bitap_search_avx2
-		} else {
-			fuzzy_search = bitap_search_scalar
-		}
-	} else when ODIN_ARCH == .arm64 && ODIN_OS == .Darwin {
+	when ODIN_ARCH == .arm64 && ODIN_OS == .Darwin {
 		fuzzy_search = bitap_search_asimd
 	} else {
 		fuzzy_search = bitap_search_scalar
@@ -24,7 +21,7 @@ init_fuzzy_search :: proc "contextless" () {
 
 prepare_mask :: proc(query: string) -> [256]u64 {
 	mask: [256]u64
-	for i in 0 ..< len(query) {
+	for i in 0 ..< min(len(query), MAX_QUERY_LEN) {
 		mask[query[i]] |= (1 << u64(i))
 	}
 	return mask
@@ -65,7 +62,7 @@ bitap_search_asimd :: proc(text: string, query: string, mask: [256]u64) -> bool 
 
 		if !found {
 			for ; i < n; i += 1 {
-				if (cast([^]u8)raw_text)[i] == qb {
+				if raw_text[i] == qb {
 					found = true
 					break
 				}
@@ -76,26 +73,6 @@ bitap_search_asimd :: proc(text: string, query: string, mask: [256]u64) -> bool 
 	}
 
 	// Scalar bitap core (state has sequential dependency)
-	state: u64
-	match_bit := u64(1) << u64(len(query) - 1)
-
-	for i in 0 ..< len(text) {
-		c := text[i]
-		state = state | (((state << 1) | 1) & mask[c])
-
-		if state & match_bit != 0 {
-			return true
-		}
-	}
-
-	return false
-}
-
-@(private = "file")
-@(enable_target_feature = "avx2")
-bitap_search_avx2 :: proc(text: string, query: string, mask: [256]u64) -> bool {
-	if query == "" do return true
-
 	state: u64
 	match_bit := u64(1) << u64(len(query) - 1)
 
